@@ -182,9 +182,10 @@ def fetch_players() -> dict[str, dict]:
     # KBO's own player id (P4370 hitter / P4371 pitcher) joins Wikidata to KBO/Daum stat lines.
     # Players with an id but no KBO club claim are added too.
     for r in sparql("""
-      SELECT DISTINCT ?p ?id ?ko ?en ?birth ?links WHERE {
+      SELECT DISTINCT ?p ?id ?ko ?en ?birth ?links ?kowiki WHERE {
         { ?p wdt:P4370 ?id } UNION { ?p wdt:P4371 ?id }
         ?p wikibase:sitelinks ?links .
+        OPTIONAL { ?kowiki schema:about ?p ; schema:isPartOf <https://ko.wikipedia.org/> }
         OPTIONAL { ?p rdfs:label ?ko FILTER(lang(?ko) = "ko") }
         OPTIONAL { ?p rdfs:label ?en FILTER(lang(?en) = "en") }
         OPTIONAL { ?p wdt:P569 ?birth }
@@ -196,6 +197,8 @@ def fetch_players() -> dict[str, dict]:
                                             birth_date=(r.get("birth") or "")[:10] or None,
                                             sitelinks=int(r["links"]))
         players[r["p"]]["kbo_id"] = r["id"]
+        if r.get("kowiki") and not players[r["p"]]["kowiki"]:
+            players[r["p"]]["kowiki"] = urllib.parse.unquote(r["kowiki"]).replace("_", " ")
     for p in players.values():
         p["aliases"] = sorted({a for a in p["aliases"] if a and a not in (p["name_ko"], p["name_en"])})
         # Dedupe attrs, keep one entry per (kind, id).
