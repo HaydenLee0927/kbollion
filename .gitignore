@@ -3,3 +3,5 @@ scraper/*.sqlite
 __pycache__/
 .venv/
 .DS_Store
+scraper/data/
+scraper/cards/
