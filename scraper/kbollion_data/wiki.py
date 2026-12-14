@@ -123,7 +123,7 @@ def fetch_players() -> dict[str, dict]:
             "id": r["p"], "name_ko": name_ko, "name_en": clean_label(r.get("en")),
             "birth_date": (r.get("birth") or "")[:10] or None, "sitelinks": int(r["links"]),
             "kowiki": urllib.parse.unquote(r["kowiki"]).replace("_", " ") if r.get("kowiki") else None,
-            "aliases": [], "stints": [], "attrs": [], "foreign": None,
+            "aliases": [], "stints": [], "attrs": [], "foreign": None, "kbo_id": None,
         })
         p["birth_date"] = p["birth_date"] or ((r.get("birth") or "")[:10] or None)
 
@@ -179,6 +179,23 @@ def fetch_players() -> dict[str, dict]:
         if r["p"] in players:
             p = players[r["p"]]
             p["foreign"] = (p["foreign"] if p["foreign"] is False else True) and r["c"] != SOUTH_KOREA
+    # KBO's own player id (P4370 hitter / P4371 pitcher) joins Wikidata to KBO/Daum stat lines.
+    # Players with an id but no KBO club claim are added too.
+    for r in sparql("""
+      SELECT DISTINCT ?p ?id ?ko ?en ?birth ?links WHERE {
+        { ?p wdt:P4370 ?id } UNION { ?p wdt:P4371 ?id }
+        ?p wikibase:sitelinks ?links .
+        OPTIONAL { ?p rdfs:label ?ko FILTER(lang(?ko) = "ko") }
+        OPTIONAL { ?p rdfs:label ?en FILTER(lang(?en) = "en") }
+        OPTIONAL { ?p wdt:P569 ?birth }
+      }"""):
+        if r["p"] not in players:
+            if not r.get("ko"):
+                continue
+            players[r["p"]] = _blank_player(r["p"], clean_label(r["ko"]), name_en=clean_label(r.get("en")),
+                                            birth_date=(r.get("birth") or "")[:10] or None,
+                                            sitelinks=int(r["links"]))
+        players[r["p"]]["kbo_id"] = r["id"]
     for p in players.values():
         p["aliases"] = sorted({a for a in p["aliases"] if a and a not in (p["name_ko"], p["name_en"])})
         # Dedupe attrs, keep one entry per (kind, id).
@@ -235,8 +252,9 @@ def team_id(text: str) -> str | None:
     t = re.sub(r"\[.*?\]", "", text).strip().lower().replace(" ", "")
     if t in TEAMS:
         return TEAMS[t]
+    # Prefix only: '요미우리 자이언츠' must not match Lotte's nickname '자이언츠'.
     for name, fid in sorted(TEAMS.items(), key=lambda kv: -len(kv[0])):
-        if name and name in t:
+        if name and t.startswith(name):
             return fid
     return None
 
@@ -309,7 +327,7 @@ def fetch_awards() -> list[dict]:
 
 def _blank_player(pid: str, name_ko: str, **kw) -> dict:
     return {"id": pid, "name_ko": name_ko, "name_en": None, "birth_date": None, "sitelinks": 0, "kowiki": None,
-            "aliases": [], "stints": [], "attrs": [], "foreign": None, **kw}
+            "aliases": [], "stints": [], "attrs": [], "foreign": None, "kbo_id": None, **kw}
 
 
 def add_award_only_players(awards: list[dict], players: dict[str, dict]) -> None:

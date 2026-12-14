@@ -14,6 +14,7 @@ from .franchises import BY_ID, FRANCHISES, Franchise
 MIN_ANSWERS = 8
 MAX_ANSWERS = 150
 DECADES = (1980, 1990, 2000, 2010, 2020)
+RECENT = 2010  # "since 2010" prompts
 
 
 def franchise_label(f: Franchise) -> dict:
@@ -71,6 +72,20 @@ CAREER_FEATS = (
 )
 
 
+def full_coverage_from(con: sqlite3.Connection) -> int | None:
+    """First season from which every later season has a full roster (200+ batting lines), as the
+    Daum or KBO sources give; earlier seasons come only from Wikipedia articles of notable players."""
+    seasons = dict(con.execute("SELECT season, COUNT(*) FROM batting_season GROUP BY season"))
+    if not seasons:
+        return None
+    first = None
+    for season in range(max(seasons), min(seasons) - 1, -1):
+        if seasons.get(season, 0) < 200:
+            break
+        first = season
+    return first
+
+
 def _ids(con: sqlite3.Connection, sql: str, args: tuple = ()) -> list[str]:
     return [r[0] for r in con.execute(sql, args)]
 
@@ -78,10 +93,15 @@ def _ids(con: sqlite3.Connection, sql: str, args: tuple = ()) -> list[str]:
 def generate(con: sqlite3.Connection) -> list[dict]:
     out: list[dict] = []
 
-    def add(pid: str, kind: str, ko: str, en: str, ids: list[str]) -> None:
+    first_full = full_coverage_from(con)
+
+    def add(pid: str, kind: str, ko: str, en: str, ids: list[str], since: int = 0) -> None:
+        """since = first season the prompt covers; answers are complete only if every season from
+        there on has full rosters in the store."""
         ids = sorted(set(ids))
         if MIN_ANSWERS <= len(ids) <= MAX_ANSWERS:
-            out.append({"id": pid, "kind": kind, "text": {"ko": ko, "en": en}, "player_ids": ids})
+            out.append({"id": pid, "kind": kind, "text": {"ko": ko, "en": en}, "player_ids": ids,
+                        "complete": first_full is not None and since >= first_full})
 
     for key, table, cond, ko, en in SEASON_FEATS:
         # League-wide, all time.
@@ -92,12 +112,21 @@ def generate(con: sqlite3.Connection) -> list[dict]:
             add(f"{key}-{d}s", f"season-{key}", f"{lab['ko']}에 {ko} 선수를 대세요",
                 f"Name a player who {en} in {lab['en']}",
                 _ids(con, f"SELECT DISTINCT player_id FROM {table} WHERE {cond} AND season BETWEEN ? AND ?",
-                     (d, d + 9)))
+                     (d, d + 9)), since=d)
         for f in FRANCHISES:
             lab = franchise_label(f)
             add(f"{key}-{f.id}", f"season-{key}", f"{lab['ko']} 소속으로 {ko} 선수를 대세요",
                 f"Name a player who {en} for the {lab['en']}",
                 _ids(con, f"SELECT DISTINCT player_id FROM {table} WHERE {cond} AND franchise_id = ?", (f.id,)))
+            # Same, limited to the seasons with full rosters (so the answer list is complete).
+            add(f"{key}-{f.id}-since{RECENT}", f"season-{key}",
+                f"{RECENT}년 이후 {lab['ko']} 소속으로 {ko} 선수를 대세요",
+                f"Name a player who {en} for the {lab['en']} since {RECENT}",
+                _ids(con, f"SELECT DISTINCT player_id FROM {table} WHERE {cond} AND franchise_id = ? AND season >= ?",
+                     (f.id, RECENT)), since=RECENT)
+        add(f"{key}-since{RECENT}", f"season-{key}", f"{RECENT}년 이후 KBO에서 {ko} 선수를 대세요",
+            f"Name a player who {en} since {RECENT}",
+            _ids(con, f"SELECT DISTINCT player_id FROM {table} WHERE {cond} AND season >= ?", (RECENT,)), since=RECENT)
 
     for key, table, cond, ko, en in CAREER_FEATS:
         add(f"{key}-all", f"career-{key}", f"KBO 통산 기록: {ko} 선수를 대세요", f"Name a KBO player who {en}",
@@ -132,7 +161,7 @@ def generate(con: sqlite3.Connection) -> list[dict]:
             add(f"regular-{f.id}-{d}s", "regular",
                 f"{lab['ko']} {era.ko}의 주전 선수를 대세요 (한 시즌 100경기 출전 또는 30경기 등판)",
                 f"Name a {era.en} regular from {lab['en']} (100+ games or 30+ pitching appearances in a season)",
-                ids)
+                ids, since=d)
     out += award_prompts(con)
     out += fact_prompts(con, stints)
     return out

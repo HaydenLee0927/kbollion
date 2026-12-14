@@ -10,7 +10,10 @@ Batting stats: g pa ab r h h2 h3 hr rbi sb avg.  Pitching stats: g w l sv hld ou
 Any stat may be missing. Sources:
   --kbo-raw DIR   rows written by kbollion_data.collect (koreabaseball.com column names)
   --csv FILE      canonical records as CSV, one row each (header = the field names above)
+  --daum-raw DIR  seasons saved by kbollion_data.daum (2007 onward, every player)
   --wiki FILE     data/wiki.json from kbollion_data.wiki (players, stints, attributes, awards; no stats)
+  --wikistats FILE  data/wikistats.json from kbollion_data.wikistats (1982-2006 seasons from articles;
+                  needs --wiki to join players)
 
     python3 -m kbollion_data.build_db --csv data/records.csv --db kbo.sqlite
 """
@@ -25,6 +28,8 @@ import sqlite3
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from . import daum
+from .romanize import split_name
 from .franchises import BY_ID, FRANCHISES, franchise_for_code
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,15 +105,21 @@ POSITION_GROUPS = {
 
 
 def load_wiki(con: sqlite3.Connection, bundle: dict, players: dict[str, dict]) -> None:
+    """Wikidata players join stat-line players by KBO playerId (P4370/P4371) where Wikidata has it;
+    otherwise they keep their Wikidata id."""
+    ids = {p["id"]: p.get("kbo_id") or p["id"] for p in bundle["players"]}
     for p in bundle["players"]:
-        cur = players.setdefault(p["id"], {"name_ko": p["name_ko"], "name_en": None, "birth_date": None})
+        pid = ids[p["id"]]
+        cur = players.setdefault(pid, {"name_ko": p["name_ko"], "name_en": None, "birth_date": None})
+        if cur["name_ko"] != p["name_ko"]:  # e.g. '로하스' in box scores, '멜 로하스 주니어' on Wikidata
+            cur.setdefault("aliases", set()).add(p["name_ko"])
         cur["name_en"] = cur["name_en"] or p.get("name_en")
         cur["birth_date"] = cur["birth_date"] or p.get("birth_date")
         cur["is_foreign"] = bool(p.get("foreign"))
         cur.setdefault("aliases", set()).update(p.get("aliases", []))
-        con.execute("INSERT OR REPLACE INTO player_fame VALUES (?,?)", (p["id"], p.get("sitelinks", 0)))
+        con.execute("INSERT OR REPLACE INTO player_fame VALUES (?,?)", (pid, p.get("sitelinks", 0)))
         for st in p["stints"]:
-            con.execute("INSERT INTO stint VALUES (?,?,?,?)", (p["id"], st["franchise"], st["first"], st["last"]))
+            con.execute("INSERT INTO stint VALUES (?,?,?,?)", (pid, st["franchise"], st["first"], st["last"]))
         for a in p["attrs"]:
             if a["kind"] == "position":
                 value = POSITION_GROUPS.get(a["ko"])
@@ -117,9 +128,12 @@ def load_wiki(con: sqlite3.Connection, bundle: dict, players: dict[str, dict]) -
             else:
                 value = a["ko"]
             if value:
-                con.execute("INSERT OR IGNORE INTO player_attr VALUES (?,?,?)", (p["id"], a["kind"], value))
+                con.execute("INSERT OR IGNORE INTO player_attr VALUES (?,?,?)", (pid, a["kind"], value))
     for a in bundle["awards"]:
-        con.execute("INSERT INTO award VALUES (?,?,?,?)", (a["player_id"], a["season"], a["award"], a["franchise"]))
+        pid = ids.get(a["player_id"], a["player_id"])
+        if pid not in players:  # name-only placeholder from the award pages
+            players[pid] = {"name_ko": a["name_ko"], "name_en": None, "birth_date": None}
+        con.execute("INSERT INTO award VALUES (?,?,?,?)", (pid, a["season"], a["award"], a["franchise"]))
 
 
 def build(records: Iterable[dict], db_path: Path, wiki: dict | None = None) -> sqlite3.Connection:
@@ -155,7 +169,9 @@ def build(records: Iterable[dict], db_path: Path, wiki: dict | None = None) -> s
         load_wiki(con, wiki, players)
     for pid, p in players.items():
         con.execute("INSERT INTO player (id, name_ko, name_en, birth_date, is_foreign) VALUES (?,?,?,?,?)",
-                    (pid, p["name_ko"], p["name_en"], p["birth_date"], int(p.get("is_foreign", False))))
+                    (pid, p["name_ko"], p["name_en"], p["birth_date"],
+                     # Wikidata nationality when known, else: no Korean surname -> foreign player
+                     int(p["is_foreign"] if "is_foreign" in p else split_name(p["name_ko"]) is None)))
         for alias in sorted(p.get("aliases", ())):
             con.execute("INSERT INTO player_alias VALUES (?,?)", (pid, alias))
     compute_familiarity(con)
@@ -209,19 +225,28 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kbo-raw", type=Path, action="append", default=[])
     ap.add_argument("--csv", type=Path, action="append", default=[])
+    ap.add_argument("--daum-raw", type=Path, action="append", default=[])
     ap.add_argument("--wiki", type=Path)
+    ap.add_argument("--wikistats", type=Path)
     ap.add_argument("--db", type=Path, default=ROOT / "kbo.sqlite")
     args = ap.parse_args(argv)
-    if not args.kbo_raw and not args.csv and not args.wiki:
-        ap.error("give at least one --kbo-raw, --csv or --wiki source")
+    if not (args.kbo_raw or args.csv or args.daum_raw or args.wiki):
+        ap.error("give at least one --kbo-raw, --daum-raw, --csv or --wiki source")
+
+    wiki = json.loads(args.wiki.read_text(encoding="utf-8")) if args.wiki else None
+    kbo_ids = {p["id"]: p.get("kbo_id") or p["id"] for p in (wiki or {}).get("players", [])}
 
     def records() -> Iterator[dict]:
+        if args.wikistats:  # first, so KBO/Daum rows for the same season replace them
+            for r in json.loads(args.wikistats.read_text(encoding="utf-8")):
+                yield {**r, "player_id": kbo_ids.get(r["player_id"], r["player_id"])}
         for d in args.kbo_raw:
             yield from kbo_raw_records(d)
         for f in args.csv:
             yield from csv_records(f)
+        for d in args.daum_raw:
+            yield from daum.records(d)
 
-    wiki = json.loads(args.wiki.read_text(encoding="utf-8")) if args.wiki else None
     con = build(records(), args.db, wiki)
     counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("player", "batting_season", "pitching_season", "stint", "award", "player_attr")}

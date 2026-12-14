@@ -37,6 +37,8 @@ MAX_PARTIAL = 3
 
 
 def is_complete(prompt: dict) -> bool:
+    if "complete" in prompt:  # stat prompts know whether their seasons have full rosters
+        return prompt["complete"]
     return prompt["kind"].startswith(COMPLETE_KINDS)
 
 

@@ -21,8 +21,12 @@ class WikiParseTest(unittest.TestCase):
 
     def test_team_names(self):
         for text, fid in [("OB", "doosan"), ("해태 타이거즈", "kia"), ("kt", "kt"), ("SK", "ssg"),
-                          ("넥센", "kiwoom"), ("태평양", "hyundai"), ("MBC 청룡", "lg"), ("SSG [ 13 ]", "ssg")]:
+                          ("넥센", "kiwoom"), ("태평양", "hyundai"), ("MBC 청룡", "lg"), ("SSG [ 13 ]", "ssg"), ("우리·히어로즈", "kiwoom")]:
             self.assertEqual(wiki.team_id(text), fid, text)
+
+    def test_foreign_clubs_dont_match_nicknames(self):
+        for text in ("요미우리 자이언츠", "주니치", "세이부 라이온즈", "한신 타이거스"):
+            self.assertIsNone(wiki.team_id(text), text)
 
     def test_clean_label(self):
         self.assertEqual(wiki.clean_label("김성한 (야구 선수)"), "김성한")
