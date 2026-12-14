@@ -47,6 +47,24 @@ python3 -m kbollion_data.export samples/2026-12-14.json
 
 The current card is a **sample with unverified data**. Real cards come from the scraper.
 
-## Scraper status
+## Data pipeline
 
-`scraper/kbollion_data/collect.py` is a polite, cached fetcher (2 s between requests) for koreabaseball.com. Run it on your own machine. Its page paths and form fields haven't been checked against the live site yet. Don't scrape Statiz, and don't republish raw stat tables.
+```
+source records ──► build_db ──► kbo.sqlite ──► make_card ──► web/public/cards/<date>.json
+```
+
+```bash
+cd scraper
+pip install -r requirements.txt
+python3 -m kbollion_data.build_db --csv data/records.csv --db kbo.sqlite   # or --kbo-raw data/raw/kbo
+python3 -m kbollion_data.make_card 2026-12-15 2026-12-21 --db kbo.sqlite   # a week of cards
+python3 -m unittest discover tests                                          # synthetic end-to-end test
+```
+
+- `build_db` takes canonical season records from any source: `kind` (batting/pitching), `player_id`, `name_ko`, optional `name_en`/`birth_date`, `season`, `team` (KBO team code like `HT` or a franchise id like `kia`), and whatever stats it has (batting `g pa ab r h h2 h3 hr rbi sb avg`; pitching `g w l sv hld outs so bb era`, where `outs` = IP × 3). Franchise lineage (해태 → KIA, OB → 두산, 삼미 → 청보 → 태평양 → 현대, …) lives in `kbollion_data/franchises.py`.
+- `make_card` generates ~300 prompt templates (season feats by club or decade, career milestones, played-for-both, decade regulars), keeps those with 8–150 answers, and picks 7 per date without repeating a prompt within 60 days. Tiers come from a familiarity score (career length, counting stats, recency), ranked within each prompt. Same-name players are merged into one answer. English aliases are generated from Hangul names (`Lee Dae-ho`, `Dae-ho Lee`, …); foreign players need `name_en` from the source.
+- Plain cards with readable answers are written to `scraper/cards/` for review (git-ignored).
+
+### Data source
+
+**Open question.** koreabaseball.com and Statiz both forbid automated collection in their robots.txt (KBO: "본 사이트의 데이터를 사전 승인 없이 자동 수집·크롤링·복제하는 행위를 금지합니다"; Statiz allows only search engines). `kbollion_data/collect.py` is a working KBO collector, matched to the live page structure, but it refuses to run without `--i-have-permission`. Use it only once KBO has approved. Don't republish raw stat tables.
