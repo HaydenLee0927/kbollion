@@ -10,6 +10,7 @@ Batting stats: g pa ab r h h2 h3 hr rbi sb avg.  Pitching stats: g w l sv hld ou
 Any stat may be missing. Sources:
   --kbo-raw DIR   rows written by kbollion_data.collect (koreabaseball.com column names)
   --csv FILE      canonical records as CSV, one row each (header = the field names above)
+  --wiki FILE     data/wiki.json from kbollion_data.wiki (players, stints, attributes, awards; no stats)
 
     python3 -m kbollion_data.build_db --csv data/records.csv --db kbo.sqlite
 """
@@ -91,7 +92,37 @@ def franchise_id(team: str) -> str:
     return team if team in BY_ID else franchise_for_code(team).id
 
 
-def build(records: Iterable[dict], db_path: Path) -> sqlite3.Connection:
+POSITION_GROUPS = {
+    "투수": "pitcher", "선발투수": "pitcher", "구원 투수": "pitcher", "포수": "catcher",
+    "1루수": "infield", "2루수": "infield", "3루수": "infield", "유격수": "infield", "내야수": "infield",
+    "외야수": "outfield", "좌익수": "outfield", "중견수": "outfield", "우익수": "outfield",
+}
+
+
+def load_wiki(con: sqlite3.Connection, bundle: dict, players: dict[str, dict]) -> None:
+    for p in bundle["players"]:
+        cur = players.setdefault(p["id"], {"name_ko": p["name_ko"], "name_en": None, "birth_date": None})
+        cur["name_en"] = cur["name_en"] or p.get("name_en")
+        cur["birth_date"] = cur["birth_date"] or p.get("birth_date")
+        cur["is_foreign"] = bool(p.get("foreign"))
+        cur.setdefault("aliases", set()).update(p.get("aliases", []))
+        con.execute("INSERT OR REPLACE INTO player_fame VALUES (?,?)", (p["id"], p.get("sitelinks", 0)))
+        for st in p["stints"]:
+            con.execute("INSERT INTO stint VALUES (?,?,?,?)", (p["id"], st["franchise"], st["first"], st["last"]))
+        for a in p["attrs"]:
+            if a["kind"] == "position":
+                value = POSITION_GROUPS.get(a["ko"])
+            elif a["kind"] == "league":
+                value = a["id"]
+            else:
+                value = a["ko"]
+            if value:
+                con.execute("INSERT OR IGNORE INTO player_attr VALUES (?,?,?)", (p["id"], a["kind"], value))
+    for a in bundle["awards"]:
+        con.execute("INSERT INTO award VALUES (?,?,?,?)", (a["player_id"], a["season"], a["award"], a["franchise"]))
+
+
+def build(records: Iterable[dict], db_path: Path, wiki: dict | None = None) -> sqlite3.Connection:
     if db_path.exists():
         db_path.unlink()
     con = sqlite3.connect(db_path)
@@ -120,9 +151,13 @@ def build(records: Iterable[dict], db_path: Path) -> sqlite3.Connection:
             f"VALUES (?,?,?{',?' * len(cols)})",
             (pid, rec["season"], fid, *(rec.get(c) for c in cols)),
         )
+    if wiki:
+        load_wiki(con, wiki, players)
     for pid, p in players.items():
-        con.execute("INSERT INTO player (id, name_ko, name_en, birth_date) VALUES (?,?,?,?)",
-                    (pid, p["name_ko"], p["name_en"], p["birth_date"]))
+        con.execute("INSERT INTO player (id, name_ko, name_en, birth_date, is_foreign) VALUES (?,?,?,?,?)",
+                    (pid, p["name_ko"], p["name_en"], p["birth_date"], int(p.get("is_foreign", False))))
+        for alias in sorted(p.get("aliases", ())):
+            con.execute("INSERT INTO player_alias VALUES (?,?)", (pid, alias))
     compute_familiarity(con)
     con.commit()
     return con
@@ -131,30 +166,40 @@ def build(records: Iterable[dict], db_path: Path) -> sqlite3.Connection:
 def compute_familiarity(con: sqlite3.Connection) -> None:
     """Heuristic 0..1 'how many fans would think of this player' score, as a rank percentile.
 
-    Longevity and counting stats drive it, with a boost for players active in the last decade
-    (the audience skews toward recent memory). Crowd answer data can replace it later.
+    Combines whatever the sources give: longevity and counting stats (with a boost for recent
+    players, since the audience skews toward recent memory), awards, and the number of Wikipedia
+    editions with an article on the player. Crowd answer data can replace it later.
     """
     rows = con.execute("""
-      WITH bat AS (SELECT player_id, SUM(COALESCE(g,0)) g, SUM(COALESCE(h,0)) h, SUM(COALESCE(hr,0)) hr,
-                          MAX(season) last FROM batting_season GROUP BY player_id),
+      WITH bat AS (SELECT player_id, SUM(COALESCE(g,0)) g, SUM(COALESCE(h,0)) h, SUM(COALESCE(hr,0)) hr
+                   FROM batting_season GROUP BY player_id),
            pit AS (SELECT player_id, SUM(COALESCE(g,0)) g, SUM(COALESCE(w,0)) w, SUM(COALESCE(sv,0)) sv,
-                          SUM(COALESCE(so,0)) so, MAX(season) last FROM pitching_season GROUP BY player_id),
+                          SUM(COALESCE(so,0)) so FROM pitching_season GROUP BY player_id),
            seasons AS (SELECT player_id, COUNT(DISTINCT season) n, MAX(season) last FROM
                           (SELECT player_id, season FROM batting_season UNION ALL
-                           SELECT player_id, season FROM pitching_season) GROUP BY player_id)
+                           SELECT player_id, season FROM pitching_season UNION ALL
+                           SELECT player_id, season FROM award UNION ALL
+                           SELECT player_id, COALESCE(last_season, first_season) FROM stint
+                           WHERE COALESCE(last_season, first_season) IS NOT NULL) GROUP BY player_id),
+           aw AS (SELECT player_id, COUNT(*) n FROM award GROUP BY player_id)
       SELECT p.id, COALESCE(bat.g,0), COALESCE(bat.h,0), COALESCE(bat.hr,0), COALESCE(pit.g,0),
-             COALESCE(pit.w,0), COALESCE(pit.sv,0), COALESCE(pit.so,0), seasons.n, seasons.last
-      FROM player p JOIN seasons ON seasons.player_id = p.id
+             COALESCE(pit.w,0), COALESCE(pit.sv,0), COALESCE(pit.so,0), COALESCE(seasons.n,0), seasons.last,
+             COALESCE(aw.n,0), COALESCE(fame.sitelinks,0)
+      FROM player p LEFT JOIN seasons ON seasons.player_id = p.id
       LEFT JOIN bat ON bat.player_id = p.id LEFT JOIN pit ON pit.player_id = p.id
+      LEFT JOIN aw ON aw.player_id = p.id LEFT JOIN player_fame fame ON fame.player_id = p.id
     """).fetchall()
     if not rows:
         return
-    latest = max(r[9] for r in rows)
+    latest = max((r[9] for r in rows if r[9]), default=0)
     raw = []
-    for pid, bg, h, hr, pg, w, sv, so, n, last in rows:
-        value = max(bg, pg) + 0.5 * h + 3 * hr + 4 * w + 3 * sv + 0.3 * so + 20 * n
-        recency = 1.5 if last >= latest - 3 else 1.25 if last >= latest - 10 else 1.0
-        raw.append((pid, math.log1p(value) * recency))
+    for pid, bg, h, hr, pg, w, sv, so, n, last, awards, links in rows:
+        stats = max(bg, pg) + 0.5 * h + 3 * hr + 4 * w + 3 * sv + 0.3 * so + 20 * n
+        recency = 1.0
+        if last and latest:
+            recency = 1.5 if last >= latest - 3 else 1.25 if last >= latest - 10 else 1.0
+        value = math.log1p(stats) * recency + 2.0 * math.log1p(links) + 1.2 * math.log1p(awards)
+        raw.append((pid, value))
     raw.sort(key=lambda t: t[1])
     denom = max(len(raw) - 1, 1)
     con.executemany("INSERT INTO familiarity VALUES (?,?)", [(pid, i / denom) for i, (pid, _) in enumerate(raw)])
@@ -164,10 +209,11 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kbo-raw", type=Path, action="append", default=[])
     ap.add_argument("--csv", type=Path, action="append", default=[])
+    ap.add_argument("--wiki", type=Path)
     ap.add_argument("--db", type=Path, default=ROOT / "kbo.sqlite")
     args = ap.parse_args(argv)
-    if not args.kbo_raw and not args.csv:
-        ap.error("give at least one --kbo-raw or --csv source")
+    if not args.kbo_raw and not args.csv and not args.wiki:
+        ap.error("give at least one --kbo-raw, --csv or --wiki source")
 
     def records() -> Iterator[dict]:
         for d in args.kbo_raw:
@@ -175,9 +221,10 @@ def main(argv: list[str] | None = None) -> None:
         for f in args.csv:
             yield from csv_records(f)
 
-    con = build(records(), args.db)
+    wiki = json.loads(args.wiki.read_text(encoding="utf-8")) if args.wiki else None
+    con = build(records(), args.db, wiki)
     counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-              for t in ("player", "batting_season", "pitching_season")}
+              for t in ("player", "batting_season", "pitching_season", "stint", "award", "player_attr")}
     print(args.db, counts)
 
 

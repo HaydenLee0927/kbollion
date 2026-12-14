@@ -45,7 +45,7 @@ cd scraper
 python3 -m kbollion_data.export samples/2026-12-14.json
 ```
 
-The current card is a **sample with unverified data**. Real cards come from the scraper.
+`web/public/cards/` holds real cards generated from open data (see Data source).
 
 ## Data pipeline
 
@@ -67,4 +67,18 @@ python3 -m unittest discover tests                                          # sy
 
 ### Data source
 
-**Open question.** koreabaseball.com and Statiz both forbid automated collection in their robots.txt (KBO: "본 사이트의 데이터를 사전 승인 없이 자동 수집·크롤링·복제하는 행위를 금지합니다"; Statiz allows only search engines). `kbollion_data/collect.py` is a working KBO collector, matched to the live page structure, but it refuses to run without `--i-have-permission`. Use it only once KBO has approved. Don't republish raw stat tables.
+The live cards come from open data:
+
+```bash
+cd scraper
+python3 -m kbollion_data.wiki                                   # Wikidata + Korean Wikipedia -> data/wiki.json (~5 min, cached)
+python3 -m kbollion_data.build_db --wiki data/wiki.json --db kbo.sqlite
+python3 -m kbollion_data.make_card 2026-12-28 2027-01-10 --db kbo.sqlite
+```
+
+- **Wikidata** (CC0): ~2,500 KBO players with clubs, Korean/English names and aliases, birth date, position, schools, birthplace, nationality, MLB/NPB experience, and Wikipedia sitelink counts (used for fame).
+- **Korean Wikipedia** (CC BY-SA 4.0): yearly MVP, Rookie of the Year, Golden Glove by position, and the batting/pitching title winners (AVG, HR, RBI, R, SB, ERA, SO, SV, HLD).
+- No season stat lines, so the stat-threshold prompts (30-HR seasons, etc.) only appear if a stats source is added.
+- Answer lists from award/title pages are complete. Lists built from Wikidata club, school, birthplace and position facts can miss players, so `make_card` uses at most 3 of those per card. There are about 50 complete prompts, so after about two weeks cards lean more on the partial ones.
+
+koreabaseball.com and Statiz both forbid automated collection in their robots.txt (KBO: "본 사이트의 데이터를 사전 승인 없이 자동 수집·크롤링·복제하는 행위를 금지합니다"; Statiz allows only search engines). `kbollion_data/collect.py` is a working KBO collector, matched to the live page structure, but it refuses to run without `--i-have-permission`. Use it only once KBO has approved; its output loads with `build_db --kbo-raw` alongside the wiki data. Don't republish raw stat tables.

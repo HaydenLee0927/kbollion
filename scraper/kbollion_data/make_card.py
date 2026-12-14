@@ -29,6 +29,15 @@ PROMPTS_PER_CARD = 7
 # Cumulative share of answers (most familiar first) at which each tier ends.
 TIER_CUTS = ((0.25, 1), (0.50, 2), (0.75, 3), (0.90, 4), (1.01, 5))
 NO_REPEAT_DAYS = 60
+# Prompt kinds whose answer lists are complete: official award/title lists, or computed from full
+# season stat lines. Other kinds (Wikidata club stints, schools, birthplaces, positions) can miss
+# valid answers, so a card uses at most MAX_PARTIAL of them.
+COMPLETE_KINDS = ("award", "golden-glove", "titles", "season-", "career-", "regular")
+MAX_PARTIAL = 3
+
+
+def is_complete(prompt: dict) -> bool:
+    return prompt["kind"].startswith(COMPLETE_KINDS)
 
 
 def tier_for(rank: int, n: int) -> int:
@@ -65,25 +74,33 @@ def recent_prompt_ids(cards_dir: Path, day: dt.date) -> set[str]:
             d = dt.date.fromisoformat(path.stem)
         except ValueError:
             continue
-        if d != day and abs((day - d).days) <= NO_REPEAT_DAYS:
+        if d < day and (day - d).days <= NO_REPEAT_DAYS:  # earlier cards only, so re-runs are stable
             used |= {p["id"] for p in json.loads(path.read_text(encoding="utf-8"))["prompts"]}
     return used
 
 
 def pick(candidates: list[dict], day: dt.date, avoid: set[str]) -> list[dict]:
-    """Deterministic per date; one prompt per kind before any kind repeats."""
+    """Deterministic per date; one prompt per kind before any kind repeats; at most MAX_PARTIAL
+    prompts with possibly incomplete answer lists (unless there aren't enough complete ones)."""
     rng = random.Random(f"kbollion-{day.isoformat()}")
-    pool = [c for c in candidates if c["id"] not in avoid] or candidates
+    pool = [c for c in candidates if c["id"] not in avoid] or list(candidates)
     rng.shuffle(pool)
-    chosen, kinds = [], set()
-    for c in pool:
-        if c["kind"] not in kinds:
+    chosen: list[dict] = []
+    for distinct_kinds in (True, False):
+        for c in pool:
+            if len(chosen) == PROMPTS_PER_CARD:
+                break
+            if c in chosen or (distinct_kinds and c["kind"] in {x["kind"] for x in chosen}):
+                continue
+            if not is_complete(c) and sum(not is_complete(x) for x in chosen) >= MAX_PARTIAL:
+                continue
             chosen.append(c)
-            kinds.add(c["kind"])
+    for c in pool:  # not enough complete prompts: fill up regardless
         if len(chosen) == PROMPTS_PER_CARD:
-            return chosen
-    rest = [c for c in pool if c not in chosen]
-    return chosen + rest[: PROMPTS_PER_CARD - len(chosen)]
+            break
+        if c not in chosen:
+            chosen.append(c)
+    return chosen
 
 
 def make_card(con: sqlite3.Connection, day: dt.date, web_cards: Path = WEB_CARDS,

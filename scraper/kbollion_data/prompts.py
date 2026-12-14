@@ -111,12 +111,7 @@ def generate(con: sqlite3.Connection) -> list[dict]:
 
     # Played for both clubs (at least 10 games for each, where games are known).
     stints: dict[str, set[str]] = {}
-    for pid, fid in con.execute("""
-        SELECT player_id, franchise_id FROM (
-          SELECT player_id, franchise_id, SUM(COALESCE(g, 10)) g FROM (
-            SELECT player_id, franchise_id, g FROM batting_season UNION ALL
-            SELECT player_id, franchise_id, g FROM pitching_season)
-          GROUP BY player_id, franchise_id) WHERE g >= 10"""):
+    for pid, fid in con.execute("SELECT player_id, franchise_id FROM played_for WHERE g >= 10"):
         stints.setdefault(fid, set()).add(pid)
     for a, b in combinations(sorted(stints), 2):
         fa, fb = franchise_label(BY_ID[a]), franchise_label(BY_ID[b])
@@ -138,4 +133,107 @@ def generate(con: sqlite3.Connection) -> list[dict]:
                 f"{lab['ko']} {era.ko}의 주전 선수를 대세요 (한 시즌 100경기 출전 또는 30경기 등판)",
                 f"Name a {era.en} regular from {lab['en']} (100+ games or 30+ pitching appearances in a season)",
                 ids)
+    out += award_prompts(con)
+    out += fact_prompts(con, stints)
+    return out
+
+
+AWARDS = {
+    "MVP": ("MVP", "MVP"), "ROY": ("신인상", "Rookie of the Year"), "AVG": ("타격왕(타율 1위)", "batting title"),
+    "HR": ("홈런왕", "home run title"), "RBI": ("타점왕", "RBI title"), "R": ("득점왕", "runs title"),
+    "SB": ("도루왕", "stolen base title"), "ERA": ("평균자책점 1위", "ERA title"),
+    "SO": ("탈삼진왕", "strikeout title"), "SV": ("세이브왕", "saves title"), "HLD": ("홀드왕", "holds title"),
+}
+GG_POS = {"P": ("투수", "pitcher"), "C": ("포수", "catcher"), "1B": ("1루수", "first baseman"),
+          "2B": ("2루수", "second baseman"), "3B": ("3루수", "third baseman"), "SS": ("유격수", "shortstop"),
+          "OF": ("외야수", "outfielder"), "DH": ("지명타자", "designated hitter")}
+BATTING_TITLES = ("AVG", "HR", "RBI", "R", "SB")
+PITCHING_TITLES = ("ERA", "SO", "SV", "HLD")
+
+
+def award_prompts(con: sqlite3.Connection) -> list[dict]:
+    out: list[dict] = []
+
+    def add(pid, kind, ko, en, ids):
+        ids = sorted(set(ids))
+        if MIN_ANSWERS <= len(ids) <= MAX_ANSWERS:
+            out.append({"id": pid, "kind": kind, "text": {"ko": ko, "en": en}, "player_ids": ids})
+
+    def winners(awards, extra="", args=()):
+        marks = ",".join("?" * len(awards))
+        return _ids(con, f"SELECT DISTINCT player_id FROM award WHERE award IN ({marks}) {extra}",
+                    (*awards, *args))
+
+    for code, (ko, en) in AWARDS.items():
+        add(f"award-{code}", "award", f"KBO {ko} 수상 경력이 있는 선수를 대세요",
+            f"Name a player who won a KBO {en}", winners([code]))
+    for code, (ko, en) in GG_POS.items():
+        add(f"gg-{code}", "golden-glove", f"{ko} 부문 골든글러브를 받은 선수를 대세요",
+            f"Name a Golden Glove winner at {en}", winners([f"GG_{code}"]))
+    gg_all = [f"GG_{c}" for c in GG_POS]
+    for d in DECADES:
+        lab = decade_label(d)
+        add(f"gg-{d}s", "golden-glove", f"{lab['ko']}에 골든글러브를 받은 선수를 대세요",
+            f"Name a Golden Glove winner from {lab['en']}", winners(gg_all, "AND season BETWEEN ? AND ?", (d, d + 9)))
+        add(f"titles-bat-{d}s", "titles", f"{lab['ko']}에 타격 타이틀(타율·홈런·타점·득점·도루 1위)을 차지한 선수를 대세요",
+            f"Name a player who won a batting title (AVG, HR, RBI, R, SB) in {lab['en']}",
+            winners(BATTING_TITLES, "AND season BETWEEN ? AND ?", (d, d + 9)))
+    for f in FRANCHISES:
+        lab = franchise_label(f)
+        add(f"gg-{f.id}", "golden-glove", f"{lab['ko']} 소속으로 골든글러브를 받은 선수를 대세요",
+            f"Name a Golden Glove winner with the {lab['en']}", winners(gg_all, "AND franchise_id = ?", (f.id,)))
+        add(f"titles-bat-{f.id}", "titles",
+            f"{lab['ko']} 소속으로 타격 타이틀(타율·홈런·타점·득점·도루 1위)을 차지한 선수를 대세요",
+            f"Name a player who won a batting title (AVG, HR, RBI, R, SB) with the {lab['en']}",
+            winners(BATTING_TITLES, "AND franchise_id = ?", (f.id,)))
+        add(f"titles-pit-{f.id}", "titles",
+            f"{lab['ko']} 소속으로 투수 타이틀(평균자책점·탈삼진·세이브·홀드 1위)을 차지한 선수를 대세요",
+            f"Name a pitcher who won a pitching title (ERA, SO, SV, HLD) with the {lab['en']}",
+            winners(PITCHING_TITLES, "AND franchise_id = ?", (f.id,)))
+    return out
+
+
+POSITIONS = {"catcher": ("포수", "catcher"), "infield": ("내야수", "infielder"), "outfield": ("외야수", "outfielder"),
+             "pitcher": ("투수", "pitcher")}
+LEAGUE_NAMES = {"mlb": ("메이저리그(MLB)", "MLB"), "npb": ("일본 프로야구(NPB)", "NPB")}
+
+
+def fact_prompts(con: sqlite3.Connection, stints: dict[str, set[str]]) -> list[dict]:
+    out: list[dict] = []
+
+    def add(pid, kind, ko, en, ids):
+        ids = sorted(set(ids))
+        if MIN_ANSWERS <= len(ids) <= MAX_ANSWERS:
+            out.append({"id": pid, "kind": kind, "text": {"ko": ko, "en": en}, "player_ids": ids})
+
+    def having(kind: str, value: str) -> set[str]:
+        return set(_ids(con, "SELECT player_id FROM player_attr WHERE kind = ? AND value = ?", (kind, value)))
+
+    foreign = set(_ids(con, "SELECT id FROM player WHERE is_foreign = 1"))
+    for f in FRANCHISES:
+        lab, members = franchise_label(f), stints.get(f.id, set())
+        add(f"foreign-{f.id}", "foreign", f"{lab['ko']}에서 뛴 외국인 선수를 대세요",
+            f"Name a foreign player who played for the {lab['en']}", members & foreign)
+        for pos, (ko, en) in POSITIONS.items():
+            if pos == "pitcher":
+                continue
+            add(f"pos-{pos}-{f.id}", "position", f"{lab['ko']}에서 뛴 {ko}를 대세요",
+                f"Name a {en} who played for the {lab['en']}", members & having("position", pos))
+        for lg, (ko, en) in LEAGUE_NAMES.items():
+            add(f"{lg}-{f.id}", "league", f"{ko}에서도 뛴 {lab['ko']} 출신 선수를 대세요",
+                f"Name a {lab['en']} player who also played in {en}", members & having("league", lg))
+    for lg, (ko, en) in LEAGUE_NAMES.items():
+        add(f"{lg}-korean", "league", f"{ko}에서도 뛴 한국인 KBO 선수를 대세요",
+            f"Name a Korean KBO player who also played in {en}", having("league", lg) - foreign)
+    for kind, label_ko, label_en in (("school", "출신", "alumni"), ("birthplace", "태생", "natives")):
+        for (value,) in con.execute("SELECT DISTINCT value FROM player_attr WHERE kind = ?", (kind,)):
+            ids = having(kind, value)
+            if kind == "school" and not value.endswith(("고등학교", "대학교")):
+                continue  # elementary/middle schools are too obscure to be fun
+            if kind == "school":
+                add(f"school-{value}", "school", f"{value} 출신 KBO 선수를 대세요",
+                    f"Name a KBO player who attended {value}", ids)
+            else:
+                add(f"born-{value}", "birthplace", f"{value}에서 태어난 KBO 선수를 대세요",
+                    f"Name a KBO player born in {value}", ids)
     return out

@@ -53,3 +53,31 @@ CREATE TABLE IF NOT EXISTS familiarity (
   player_id TEXT PRIMARY KEY REFERENCES player(id),
   score REAL NOT NULL             -- 0 (obscure) .. 1 (household name)
 );
+-- Who played where, when the source has no season stat lines (Wikidata). Years may be unknown.
+CREATE TABLE IF NOT EXISTS stint (
+  player_id TEXT NOT NULL REFERENCES player(id),
+  franchise_id TEXT NOT NULL REFERENCES franchise(id),
+  first_season INTEGER,
+  last_season INTEGER
+);
+-- Facts for prompts: kind = 'position' (pitcher/catcher/infield/outfield), 'school', 'birthplace',
+-- 'league' (other pro leagues played in: mlb, npb).
+CREATE TABLE IF NOT EXISTS player_attr (
+  player_id TEXT NOT NULL REFERENCES player(id),
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (player_id, kind, value)
+);
+-- Number of Wikipedia language editions with an article: a fame signal.
+CREATE TABLE IF NOT EXISTS player_fame (
+  player_id TEXT PRIMARY KEY REFERENCES player(id),
+  sitelinks INTEGER NOT NULL
+);
+-- Every (player, franchise) pair from any source.
+CREATE VIEW IF NOT EXISTS played_for AS
+  SELECT player_id, franchise_id, SUM(COALESCE(g, 10)) AS g FROM (
+    SELECT player_id, franchise_id, g FROM batting_season UNION ALL
+    SELECT player_id, franchise_id, g FROM pitching_season UNION ALL
+    SELECT player_id, franchise_id, NULL FROM stint UNION ALL
+    SELECT player_id, franchise_id, NULL FROM award WHERE franchise_id IS NOT NULL)
+  GROUP BY player_id, franchise_id;
