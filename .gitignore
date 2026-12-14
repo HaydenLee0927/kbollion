@@ -1,0 +1,5 @@
+scraper/.cache/
+scraper/*.sqlite
+__pycache__/
+.venv/
+.DS_Store

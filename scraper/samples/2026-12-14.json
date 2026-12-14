@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-14",
+  "sample": true,
+  "prompts": [
+    {
+      "id": "teams-current",
+      "text": { "ko": "현재 KBO 10개 구단 중 하나를 대세요", "en": "Name a current KBO club" },
+      "answers": [
+        { "id": "kia", "display": { "ko": "KIA 타이거즈", "en": "KIA Tigers" }, "names": ["KIA", "기아", "KIA 타이거즈", "기아 타이거즈", "KIA Tigers", "타이거즈", "해태", "Haitai"], "tier": 1 },
+        { "id": "samsung", "display": { "ko": "삼성 라이온즈", "en": "Samsung Lions" }, "names": ["삼성", "삼성 라이온즈", "Samsung", "Samsung Lions", "라이온즈"], "tier": 1 },
+        { "id": "lg", "display": { "ko": "LG 트윈스", "en": "LG Twins" }, "names": ["LG", "엘지", "LG 트윈스", "LG Twins", "트윈스", "MBC 청룡", "MBC Blue Dragons"], "tier": 1 },
+        { "id": "doosan", "display": { "ko": "두산 베어스", "en": "Doosan Bears" }, "names": ["두산", "두산 베어스", "Doosan", "Doosan Bears", "베어스", "OB 베어스", "OB Bears"], "tier": 2 },
+        { "id": "lotte", "display": { "ko": "롯데 자이언츠", "en": "Lotte Giants" }, "names": ["롯데", "롯데 자이언츠", "Lotte", "Lotte Giants", "자이언츠"], "tier": 2 },
+        { "id": "hanwha", "display": { "ko": "한화 이글스", "en": "Hanwha Eagles" }, "names": ["한화", "한화 이글스", "Hanwha", "Hanwha Eagles", "이글스", "빙그레", "Binggrae"], "tier": 2 },
+        { "id": "ssg", "display": { "ko": "SSG 랜더스", "en": "SSG Landers" }, "names": ["SSG", "SSG 랜더스", "SSG Landers", "랜더스", "SK 와이번스", "SK Wyverns"], "tier": 3 },
+        { "id": "nc", "display": { "ko": "NC 다이노스", "en": "NC Dinos" }, "names": ["NC", "엔씨", "NC 다이노스", "NC Dinos", "다이노스"], "tier": 3 },
+        { "id": "kiwoom", "display": { "ko": "키움 히어로즈", "en": "Kiwoom Heroes" }, "names": ["키움", "키움 히어로즈", "Kiwoom", "Kiwoom Heroes", "히어로즈", "넥센", "Nexen"], "tier": 4 },
+        { "id": "kt", "display": { "ko": "KT 위즈", "en": "KT Wiz" }, "names": ["KT", "케이티", "KT 위즈", "KT Wiz", "위즈"], "tier": 5 }
+      ]
+    },
+    {
+      "id": "kbo-to-mlb",
+      "text": { "ko": "KBO에서 뛰다가 MLB 무대를 밟은 한국 선수", "en": "Name a Korean player who went from the KBO to MLB" },
+      "answers": [
+        { "id": "ryu-hyunjin", "display": { "ko": "류현진", "en": "Ryu Hyun-jin" }, "names": ["류현진", "Ryu Hyun-jin", "Hyun-jin Ryu", "Hyun Jin Ryu"], "tier": 1 },
+        { "id": "lee-junghoo", "display": { "ko": "이정후", "en": "Lee Jung-hoo" }, "names": ["이정후", "Lee Jung-hoo", "Jung Hoo Lee", "Jung-hoo Lee"], "tier": 1 },
+        { "id": "kim-haseong", "display": { "ko": "김하성", "en": "Kim Ha-seong" }, "names": ["김하성", "Kim Ha-seong", "Ha-seong Kim", "Ha Seong Kim"], "tier": 2 },
+        { "id": "kang-jungho", "display": { "ko": "강정호", "en": "Kang Jung-ho" }, "names": ["강정호", "Kang Jung-ho", "Jung Ho Kang", "Jung-ho Kang"], "tier": 2 },
+        { "id": "oh-seunghwan", "display": { "ko": "오승환", "en": "Oh Seung-hwan" }, "names": ["오승환", "Oh Seung-hwan", "Seung-hwan Oh", "Seung Hwan Oh"], "tier": 3 },
+        { "id": "kim-kwanghyun", "display": { "ko": "김광현", "en": "Kim Kwang-hyun" }, "names": ["김광현", "Kim Kwang-hyun", "Kwang-hyun Kim", "Kwang Hyun Kim"], "tier": 3 },
+        { "id": "park-byungho", "display": { "ko": "박병호", "en": "Park Byung-ho" }, "names": ["박병호", "Park Byung-ho", "Byung-ho Park", "Byung Ho Park"], "tier": 3 },
+        { "id": "lee-daeho", "display": { "ko": "이대호", "en": "Lee Dae-ho" }, "names": ["이대호", "Lee Dae-ho", "Dae-ho Lee", "Dae Ho Lee"], "tier": 4 },
+        { "id": "kim-hyunsoo", "display": { "ko": "김현수", "en": "Kim Hyun-soo" }, "names": ["김현수", "Kim Hyun-soo", "Hyun-soo Kim", "Hyun Soo Kim"], "tier": 4 },
+        { "id": "hwang-jaegyun", "display": { "ko": "황재균", "en": "Hwang Jae-gyun" }, "names": ["황재균", "Hwang Jae-gyun", "Jae-gyun Hwang", "Jae Gyun Hwang"], "tier": 5 }
+      ]
+    }
+  ]
+}
